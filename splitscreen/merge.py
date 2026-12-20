@@ -35,10 +35,10 @@ FULL = 0.9
 # Mean square, in full-scale units, below which a stream is silent.
 SILENCE = 1e-7
 
-# How far a gain rises back per block once copies stop: ~60 ms. It falls
-# within one block, so a sound that starts in four streams is loud for 10 ms
-# at most.
-RELEASE = 0.15
+# How far a gain rises back per block while a copy is fading out: ~15 ms.
+# Nothing left to copy is back to 1 within a block, as is every fall, so a
+# sound that starts in four streams is loud for 10 ms at most.
+RELEASE = 0.5
 
 
 def _decimate(block: np.ndarray) -> np.ndarray:
@@ -71,17 +71,22 @@ def similarity(recent_a, history_a, recent_b, history_b) -> float:
     return float(np.clip((rho - KNEE) / (FULL - KNEE), 0.0, 1.0))
 
 
-def targets(histories: np.ndarray, window: int = WINDOW) -> np.ndarray:
+def targets(histories: np.ndarray, window: int = WINDOW, block: int = BLOCK // DECIMATE) -> np.ndarray:
     """The gain each stream should have, from (streams, window + lag) histories.
 
     A stream loses what it shares with the earlier stream most like it, up to
     as much of it as that stream plays: a copy of an earlier stream goes to 0,
     a quieter copy of a louder one too, a louder copy of a quieter one keeps
     the difference, and a stream sharing nothing keeps 1.
+
+    Whether a stream is sounding, and how loud, is judged on the newest
+    `block` alone: on the whole window, a sound that had just stopped still
+    covered the one starting in its place, and swallowed its first 40 ms.
     """
     n = len(histories)
     recent = histories[:, -window:]
-    energy = np.einsum("ij,ij->i", recent, recent) / window
+    newest = histories[:, -block:]
+    energy = np.einsum("ij,ij->i", newest, newest) / block
     loud = energy > SILENCE
     out = np.ones(n)
     for i in range(n):
@@ -112,7 +117,7 @@ class Merger:
         step = fresh.shape[1]
         self.histories = np.concatenate((self.histories[:, step:], fresh), axis=1)
         want = targets(self.histories, self.window)
-        new = np.where(want < self.gains, want, self.gains + (want - self.gains) * RELEASE)
+        new = np.where((want < self.gains) | (want >= 1.0), want, self.gains + (want - self.gains) * RELEASE)
         # Ramped across the block, so a gain change is never a click.
         ramp = np.linspace(0.0, 1.0, x.shape[1], endpoint=False)[None, :]
         gain = self.gains[:, None] + (new - self.gains)[:, None] * ramp

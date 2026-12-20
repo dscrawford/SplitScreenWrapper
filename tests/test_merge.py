@@ -129,3 +129,15 @@ def test_a_quieter_copy_adds_nothing_and_a_louder_one_only_the_difference():
     sound = melody(1.0)
     assert rms(run(sound, 0.5 * sound)) == pytest.approx(rms(sound), rel=0.05)
     assert rms(run(0.5 * sound, sound)) == pytest.approx(rms(sound), rel=0.05)
+
+
+def test_a_sound_one_player_starts_as_a_shared_one_ends_is_heard_at_once():
+    shared, own = melody(0.5), 0.6 * noise(0.5)
+    gap = np.zeros_like(shared)
+    first = np.concatenate((shared, gap))
+    second = np.concatenate((shared, own[: len(gap)]))
+    out = run(first, second)
+    start = len(shared)
+    # From the second block on: the first may still be ramping up.
+    after = out[start + BLOCK: start + 5 * BLOCK]
+    assert rms(after, skip=0) == pytest.approx(rms(own[BLOCK: 5 * BLOCK], skip=0), rel=0.1)
