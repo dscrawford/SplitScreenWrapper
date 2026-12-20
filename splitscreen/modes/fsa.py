@@ -116,6 +116,22 @@ def overrides(players: int, gba_bios: str) -> tuple[str, ...]:
     return (*ports, f"Dolphin.GBA.BIOS={gba_bios}", "Dolphin.Display.Fullscreen=False")
 
 
+def audio(players: int) -> tuple[str, ...]:
+    """Dolphin overrides that play each GBA on its own sink.
+
+    One Dolphin plays every GBA, and it mixes them into one stream unless told
+    to route each to an output of its own -- which only a Dolphin with GBA
+    audio routing (master since 2026-09) understands; an older one ignores
+    these and plays the GBAs together, as loud as before. The television is
+    left on the default output: it is nobody's in particular.
+    """
+    if players < 2:
+        return ()
+    routes = [f"Dolphin.Core.GBA{p}AudioOutputEnabled=True" for p in range(1, players + 1)]
+    routes += [f"Dolphin.Core.GBA{p}AudioOutputDevice={{sink:gba{p}}}" for p in range(1, players + 1)]
+    return ("Dolphin.DSP.Backend=Cubeb", "Dolphin.Core.GBAAudioRoutingEnabled=True", *routes)
+
+
 def windows(players: int) -> tuple[dict, ...]:
     """Window rules in slot order. One player is one window, which needs no
     rule at all — the session gives a lone window the only slot."""
@@ -132,7 +148,8 @@ def _command(spec: dict, players: int) -> list[str]:
     _require(isinstance(gba_bios, str) and gba_bios, "needs a 'gba_bios': the BIOS Dolphin boots a GBA with")
 
     flags: list[str] = []
-    for override in overrides(players, str(Path(gba_bios).expanduser())):
+    merge = spec.get("merge_audio", True)
+    for override in (*overrides(players, str(Path(gba_bios).expanduser())), *(audio(players) if merge else ())):
         flags += ["-C", override]
 
     # `dolphin` is whatever runs Dolphin: dolphin-emu from PATH, or a launcher's
@@ -170,10 +187,14 @@ def expand(spec: dict) -> dict:
     rules = windows(players)
     if rules:
         instance["windows"] = [dict(w) for w in rules]
+    merge = players > 1 and spec.get("merge_audio", True)
+    if merge:
+        instance["audio_streams"] = [f"gba{p}" for p in range(1, players + 1)]
 
     return {
         "layout": {"name": "free", "slots": [dict(s) for s in slots(players, spec.get("side_fraction", SIDE_FRACTION))]},
         "instances": [instance],
+        **({"audio": {"merge": True}} if merge else {}),
     }
 
 
@@ -189,12 +210,15 @@ def main(argv: list[str]) -> int:
                     help="one per player, in order: pad:N, sdl:<name> or keyboard")
     # No default: without both, the frame follows the screen it is shown on
     # (see screen.py), which is what a Deck's 1280x800 panel needs.
+    ap.add_argument("--no-audio-merge", dest="merge_audio", action="store_false",
+                    help="play the GBAs together, as Dolphin mixes them")
     ap.add_argument("--width", type=int, default=None)
     ap.add_argument("--height", type=int, default=None)
     ap.add_argument("-o", "--out", help="write the config here instead of stdout")
     args = ap.parse_args(argv)
 
-    spec = {"name": "fsa", "players": args.players, "gc": args.gc, "gba_bios": args.gba_bios}
+    spec = {"name": "fsa", "players": args.players, "gc": args.gc, "gba_bios": args.gba_bios,
+            "merge_audio": args.merge_audio}
     if args.config_dir:
         spec["config_dir"] = args.config_dir
     if args.dolphin:

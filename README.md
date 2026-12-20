@@ -81,6 +81,26 @@ prevention. An instance that opens *several* windows cannot use it: gamescope pr
 one window, so the other slots would stay empty. Asking for it there is a config error;
 the session-wide default simply skips such an instance (the Dolphin + GBA modes).
 
+### Audio: a sound every player hears plays once
+
+Four copies of a game, or four GBAs in one Dolphin, each play the sound they all hear,
+and summed that is four times as loud. With `"audio": {"merge": true}` the session gives
+every stream a null sink of its own on the desktop's PulseAudio/PipeWire server and runs
+`splitscreen.audio`, which records each sink and plays one merged stream:
+
+- a stream playing something no other stream plays keeps its level;
+- a stream playing what an earlier stream already plays is turned down by as much as
+  it shares, so four copies of one sound play as one;
+- copies are matched within 20 ms of each other, since no two players' buffers line up.
+
+By default an instance's whole output is one stream, named after it (`PULSE_SINK`, and
+SDL asked for its PulseAudio driver). An instance that plays several players at once
+names them in `audio_streams` and routes each itself with `{sink:<name>}`, which the
+session replaces in its command, env and `pre_launch` -- the `fsa` mode sends each GBA
+to `{sink:gbaN}` and leaves the television on the default output. No server, or no
+`pactl`, is no merge: everything plays as it would without the key. The merge adds
+about 30 ms of latency to the merged streams.
+
 ### Layouts
 
 | name | what it does | args |
@@ -231,7 +251,8 @@ GBAs (`SIDevice0=13`, `SIDevice1=13`), an Xbox pad drives GBA1 and the keyboard 
 - The nested sway has one seat: host keyboard/mouse go to the focused instance.
 - `frame` size is only enforced when the host is sway/i3 (via `SWAYSOCK`); elsewhere the
   host decides the size and the layout adapts.
-- Audio is not mixed per instance (all instances play through the default sink).
+- Audio is merged (`"audio": {"merge": true}`) but not panned: every player is heard
+  from the middle.
 - No Steam DRM / Goldberg handling; that is orthogonal (see PartyDeck / Splinux).
 - Requires wlroots `sway` for the frame. Any wlroots compositor with i3-style IPC would do; a
   tiny purpose-built Smithay/wlroots compositor is the longer-term replacement.
@@ -246,6 +267,8 @@ splitscreen/sandbox.py    bwrap argv builder (tested)
 splitscreen/config.py     JSON -> frozen dataclasses with validation (tested)
 splitscreen/assign.py     window -> slot resolution incl. title regexes (tested)
 splitscreen/kbd2pad.py    keyboard -> virtual gamepad (unit + uinput integration test)
+splitscreen/merge.py      the audio merge: copies of one sound play once (tested)
+splitscreen/audio.py      per-stream null sinks, the recorder/player helper (tested)
 splitscreen/session.py    orchestrator: nested sway, IPC, placement, settle loop, pre_launch, teardown
 splitscreen/handlers/     emulator-specific pre_launch helpers (dolphin_gba: pads -> GBA ports, tested)
 splitscreen/modes/        whole configs for a game whose shape is known (fsa: 1-4 players, tested)

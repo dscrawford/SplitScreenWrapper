@@ -11,6 +11,7 @@ so no per-game handler is needed.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import os
 from collections.abc import Mapping
 import select
@@ -27,6 +28,7 @@ from pathlib import Path
 
 import i3ipc
 
+from . import audio
 from . import layout as layout_mod
 from . import screen
 from .assign import assign_slot
@@ -287,6 +289,41 @@ def run_pre_launch(inst: Instance, workdir: Path) -> None:
             raise RuntimeError(f"{inst.id}: pre_launch failed (exit {rc}): {' '.join(argv)}; see {workdir / f'{inst.id}.log'}")
 
 
+def with_sinks(inst: Instance, sinks: Mapping[str, str]) -> Instance:
+    """The instance with every `{sink:<stream>}` in its command, env and
+    pre_launch replaced by that stream's sink."""
+    def sub(args: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(audio.substitute(a, sinks) for a in args)
+    return dataclasses.replace(
+        inst, command=sub(inst.command), pre_launch=tuple(sub(c) for c in inst.pre_launch),
+        env=tuple((k, audio.substitute(v, sinks)) for k, v in inst.env),
+    )
+
+
+def audio_env(inst: Instance, sinks: Mapping[str, str]) -> dict[str, str]:
+    """Where an instance's own output goes: its sink, unless it names its
+    streams itself -- then its own output is not a player's and stays put."""
+    if inst.audio_streams is not None:
+        return {}
+    return audio.instance_env(sinks.get(inst.id))
+
+
+def start_audio(session: Session, workdir: Path) -> tuple[audio.Sinks, subprocess.Popen | None]:
+    """Sinks for every stream and the helper merging them; no merge at all
+    when the session did not ask or the desktop has no sound server we can use."""
+    if not session.merge_audio:
+        return audio.Sinks(), None
+    sinks = audio.Sinks.create([s for i in session.instances for s in i.streams])
+    if not sinks.names:
+        print("[split] audio: no sound server to merge on; every stream plays as it is", flush=True)
+        return sinks, None
+    with open(workdir / "audio.log", "ab") as log:
+        helper = subprocess.Popen([sys.executable, "-m", "splitscreen.audio", *sinks.names.values()],
+                                  stdout=log, stderr=log)
+    print(f"[split] audio: merging {', '.join(sinks.names)}", flush=True)
+    return sinks, helper
+
+
 def place(conn: i3ipc.Connection, con_id: int, slot: layout_mod.Rect) -> None:
     """Put one window in its slot.
 
@@ -358,16 +395,19 @@ class Runner:
         self.conn: i3ipc.Connection | None = None
         self.settle_conn: i3ipc.Connection | None = None
         self.stop_settling = threading.Event()
+        self.sinks = audio.Sinks()
 
     def launch_instances(self, nested_env: dict[str, str]) -> None:
         for inst in self.session.instances:
+            inst = with_sinks(inst, self.sinks.names)
             slot = self.slots[inst.window_specs[0].id]  # gamescope sizes to the instance's first slot
             run_pre_launch(inst, self.workdir)
             helper, pad = start_kbd2pad(inst, self.workdir)
             if helper:
                 self.helpers.append(helper)
             argv = instance_argv(inst, slot, pad)
-            env = {**os.environ, **nested_env, **dict(inst.env), "SPLITSCREEN_INSTANCE": inst.id}
+            env = {**os.environ, **nested_env, **audio_env(inst, self.sinks.names), **dict(inst.env),
+                   "SPLITSCREEN_INSTANCE": inst.id}
             with open(self.workdir / f"{inst.id}.log", "ab") as log:  # append: pre_launch output is already there
                 proc = subprocess.Popen(argv, env=env, cwd=inst.cwd, stdout=log, stderr=log, start_new_session=True)
             self.procs[inst.id] = proc
@@ -520,6 +560,9 @@ class Runner:
             # listening for.
             self.conn.on("window", self.on_window)
             self.conn.on("output", self.on_output)
+            self.sinks, mixer = start_audio(self.session, self.workdir)
+            if mixer:
+                self.helpers.append(mixer)
             self.launch_instances(nested_env)
             self.place_existing()
             self.settle_conn = i3ipc.Connection(socket_path=self.sock)
@@ -534,6 +577,7 @@ class Runner:
     def shutdown(self) -> None:
         self.stop_settling.set()
         terminate_all([*self.procs.values(), *self.helpers])  # games first, then kbd2pad releases keyboards
+        self.sinks.close()
         if self.sway:
             terminate_all([self.sway])
 

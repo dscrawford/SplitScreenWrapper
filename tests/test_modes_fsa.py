@@ -219,3 +219,39 @@ def test_a_frame_size_given_on_the_command_line_is_kept(tmp_path):
     assert fsa.main(["--players", "2", "--gc", BASE["gc"], "--gba-bios", BASE["gba_bios"],
                      "--width", "1280", "--height", "800", "-o", str(out)]) == 0
     assert json.loads(out.read_text())["frame"] == {"width": 1280, "height": 800}
+
+
+# --- what each player hears -------------------------------------------------
+
+
+def test_each_gba_plays_on_a_sink_of_its_own():
+    made = config(players=3)
+    inst = made["instances"][0]
+    assert made["audio"] == {"merge": True}
+    assert inst["audio_streams"] == ["gba1", "gba2", "gba3"]
+    for port in (1, 2, 3):
+        assert f"Dolphin.Core.GBA{port}AudioOutputEnabled=True" in inst["command"]
+        assert f"Dolphin.Core.GBA{port}AudioOutputDevice={{sink:gba{port}}}" in inst["command"]
+    assert "Dolphin.Core.GBAAudioRoutingEnabled=True" in inst["command"]
+    assert not any("GBA4Audio" in arg for arg in inst["command"])
+
+
+def test_one_player_has_no_gba_to_route():
+    made = config(players=1)
+    assert "audio" not in made and "audio_streams" not in made["instances"][0]
+    assert not any("Audio" in arg for arg in made["instances"][0]["command"])
+
+
+def test_the_merge_can_be_turned_off(tmp_path):
+    out = tmp_path / "fsa.json"
+    fsa.main(["--players", "2", "--gc", BASE["gc"], "--gba-bios", BASE["gba_bios"], "--no-audio-merge", "-o", str(out)])
+    written = json.loads(out.read_text())
+    assert "audio" not in written
+    assert not any("Audio" in arg for arg in written["instances"][0]["command"])
+    assert session_from_dict(written).merge_audio is False
+
+
+def test_the_session_sees_one_stream_per_gba():
+    session = session_from_dict(expand_config({"mode": {**BASE, "players": 4}}))
+    assert session.merge_audio
+    assert session.instances[0].streams == ("gba1", "gba2", "gba3", "gba4")

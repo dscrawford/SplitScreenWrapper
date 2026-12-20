@@ -31,10 +31,17 @@ class Instance:
     cwd: str | None = None
     windows: tuple[WindowSpec, ...] = ()     # empty = one window, id == instance id, no match rule
     pre_launch: tuple[tuple[str, ...], ...] = ()  # commands run (and awaited) before the instance; failure aborts
+    # Audio streams this instance sends to `{sink:<name>}` itself; None is one
+    # stream, its whole output, named after the instance.
+    audio_streams: tuple[str, ...] | None = None
 
     @property
     def window_specs(self) -> tuple[WindowSpec, ...]:
         return self.windows or (WindowSpec(self.id),)
+
+    @property
+    def streams(self) -> tuple[str, ...]:
+        return (self.id,) if self.audio_streams is None else self.audio_streams
 
 
 @dataclass(frozen=True)
@@ -44,6 +51,8 @@ class Session:
     layout_args: dict = field(default_factory=dict)
     width: int | None = None   # None = use whatever size the nested compositor gets
     height: int | None = None
+    # Give every stream a sink and play them as one, a shared sound once.
+    merge_audio: bool = False
 
 
 def _require(cond: bool, msg: str) -> None:
@@ -66,6 +75,10 @@ def instance_from_dict(d: dict) -> Instance:
     pre = d.get("pre_launch", [])
     _require(isinstance(pre, list) and all(isinstance(c, list) and c and all(isinstance(a, str) for a in c) for c in pre),
              f"instance {d['id']}: pre_launch must be a list of non-empty argv lists")
+    streams = d.get("audio_streams")
+    _require(streams is None or (isinstance(streams, list) and all(
+        isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", x) for x in streams)),
+             f"instance {d['id']}: audio_streams must be a list of names (letters, digits, _ . -)")
     return Instance(
         id=d["id"], command=tuple(cmd), devices=devices,
         keyboard_to_pad=d.get("keyboard_to_pad"),
@@ -74,6 +87,7 @@ def instance_from_dict(d: dict) -> Instance:
         env=tuple((str(k), str(v)) for k, v in d.get("env", {}).items()),
         binds=binds, cwd=d.get("cwd"), windows=windows,
         pre_launch=tuple(tuple(c) for c in pre),
+        audio_streams=None if streams is None else tuple(streams),
     )
 
 
@@ -121,6 +135,10 @@ def session_from_dict(d: dict) -> Session:
     _require(len(ids) == len(set(ids)), "instance ids must be unique")
     slot_ids = [w.id for i in instances for w in i.window_specs]
     _require(len(slot_ids) == len(set(slot_ids)), "window ids must be unique across all instances")
+    streams = [s for i in instances for s in i.streams]
+    _require(len(streams) == len(set(streams)), "audio stream names must be unique across all instances")
+    audio = d.get("audio", {})
+    _require(isinstance(audio, dict), "audio must be an object, e.g. {\"merge\": true}")
     layout = d.get("layout", {"name": "grid"})
     if isinstance(layout, str):
         layout = {"name": layout}
@@ -129,6 +147,7 @@ def session_from_dict(d: dict) -> Session:
         instances=instances, layout=layout.get("name", "grid"),
         layout_args={k: v for k, v in layout.items() if k != "name"},
         width=frame.get("width"), height=frame.get("height"),
+        merge_audio=bool(audio.get("merge", False)),
     )
 
 
