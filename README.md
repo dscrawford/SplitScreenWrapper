@@ -90,8 +90,11 @@ every stream a null sink of its own on the desktop's PulseAudio/PipeWire server 
 
 - a stream playing something no other stream plays keeps its level;
 - a stream playing what an earlier stream already plays is turned down by as much as
-  it shares, so four copies of one sound play as one;
+  it shares, frequency by frequency, so four copies of one sound play as one while a
+  player's own sound over music everyone hears keeps its level;
 - copies are matched within 20 ms of each other, since no two players' buffers line up.
+
+The math is in [docs/audio-merge.md](docs/audio-merge.md).
 
 By default an instance's whole output is one stream, named after it (`PULSE_SINK`, and
 SDL asked for its PulseAudio driver). An instance that plays several players at once
@@ -99,7 +102,7 @@ names them in `audio_streams` and routes each itself with `{sink:<name>}`, which
 session replaces in its command, env and `pre_launch` -- the `fsa` mode sends each GBA
 to `{sink:gbaN}` and leaves the television on the default output. No server, or no
 `pactl`, is no merge: everything plays as it would without the key. The merge adds
-about 30 ms of latency to the merged streams.
+about 40 ms of latency to the merged streams.
 
 ### Layouts
 
