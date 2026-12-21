@@ -6,7 +6,7 @@ Signals are made to look like a GBA's: square-wave notes and noise bursts at
 import numpy as np
 import pytest
 
-from splitscreen.merge import BLOCK, RATE, Merger, targets
+from splitscreen.merge import BLOCK, LATENCY, RATE, Merger, similarities
 
 rng = np.random.default_rng(7)
 
@@ -35,12 +35,13 @@ def delayed(signal: np.ndarray, ms: float) -> np.ndarray:
 
 
 def run(*streams: np.ndarray) -> np.ndarray:
-    """Every stream through one Merger, block by block."""
+    """Every stream through one Merger, block by block, lined up with the input."""
     length = min(len(s) for s in streams) // BLOCK * BLOCK
     merger = Merger(len(streams))
-    to16 = [np.round(s[:length] * 32767).astype(np.int16) for s in streams]
-    out = [merger.mix(np.stack([s[i:i + BLOCK] for s in to16])) for i in range(0, length, BLOCK)]
-    return np.concatenate(out).astype(np.float64) / 32768
+    padded = [np.concatenate((s[:length], np.zeros((LATENCY, 2)))) for s in streams]
+    to16 = [np.round(s * 32767).astype(np.int16) for s in padded]
+    out = [merger.mix(np.stack([s[i:i + BLOCK] for s in to16])) for i in range(0, length + LATENCY, BLOCK)]
+    return np.concatenate(out)[LATENCY:].astype(np.float64) / 32768
 
 
 def rms(x: np.ndarray, skip: float = 0.1) -> float:
@@ -116,7 +117,7 @@ def test_the_gain_comes_back_when_the_copies_stop():
 def test_silence_is_silence_and_never_nan():
     out = run(np.zeros((RATE // 10, 2)), np.zeros((RATE // 10, 2)))
     assert not np.any(out)
-    assert np.all(targets(np.zeros((3, 752))) == 1.0)
+    assert not np.any(similarities(np.zeros((3, 752))))
 
 
 def test_loud_sums_clip_rather_than_wrap():
@@ -141,3 +142,26 @@ def test_a_sound_one_player_starts_as_a_shared_one_ends_is_heard_at_once():
     # From the second block on: the first may still be ramping up.
     after = out[start + BLOCK: start + 5 * BLOCK]
     assert rms(after, skip=0) == pytest.approx(rms(own[BLOCK: 5 * BLOCK], skip=0), rel=0.1)
+
+
+def test_a_sound_one_player_hears_over_a_shared_one_keeps_its_level():
+    """Music everyone hears with one player's own sound over it: the music's
+    copies go and the player's own sound stays. Where the music is louder than
+    it at the same frequency some of it goes too; a whole-stream gain kept 4%."""
+    music = melody(1.0)
+    own = 0.6 * noise(len(music) / RATE)
+    out = run(music, delayed(music, 3) + own, delayed(music, 7), delayed(music, 12))
+    kept = out[: len(music)] - music[: len(out)]
+    assert rms(kept) > 0.4 * rms(own)
+    assert rms(out) == pytest.approx(rms(music + own), rel=0.05)
+
+
+def test_a_shared_sound_keeps_its_ups_and_downs():
+    """The merge takes copies away; it does not flatten what is left."""
+    t = np.arange(RATE) / RATE
+    swell = 0.05 + 0.3 * (0.5 + 0.5 * np.sin(2 * np.pi * 3 * t))[:, None]
+    tune = melody(1.0)
+    sound = tune * swell[: len(tune)]
+    out = run(sound, delayed(sound, 5), delayed(sound, 10))
+    env = lambda x: np.sqrt((x[: RATE // 480 * 480].reshape(-1, 480, 2) ** 2).mean(axis=(1, 2)))
+    assert np.corrcoef(env(out)[10:], env(sound)[10:])[0, 1] > 0.98
