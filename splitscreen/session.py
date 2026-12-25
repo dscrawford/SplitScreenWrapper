@@ -139,6 +139,31 @@ def nested_backends(environ: Mapping[str, str]) -> list[str]:
     return out or ["wayland"]
 
 
+def sway_preload(environ: Mapping[str, str]) -> dict[str, str]:
+    """LD_PRELOAD for the nested sway, so a signal to the whole session does not end it before the games.
+
+    SPLITSCREEN_SWAY_PRELOAD names the built sway_hold.c; without it sway keeps its own handling.
+    """
+    hold = environ.get("SPLITSCREEN_SWAY_PRELOAD")
+    if not hold:
+        return {}
+    return {"LD_PRELOAD": " ".join(p for p in (hold, environ.get("LD_PRELOAD", "")) if p)}
+
+
+def stop_sway(sway: subprocess.Popen, sock: str | None, grace: float = 3.0) -> None:
+    """Ask sway to exit over IPC, the one way a held sway ends; then kill it."""
+    if sway.poll() is None and sock:
+        try:
+            i3ipc.Connection(socket_path=sock).command("exit")
+        except Exception:
+            pass
+        try:
+            sway.wait(grace)
+        except subprocess.TimeoutExpired:
+            pass
+    terminate_all([sway], grace=0.5)
+
+
 def start_nested_sway(
     workdir: Path, width: int | None, height: int | None
 ) -> tuple[subprocess.Popen, i3ipc.Connection, dict[str, str], str]:
@@ -171,7 +196,7 @@ def start_nested_sway(
 
     backends = nested_backends(os.environ)
     for attempt, backend in enumerate(backends, 1):
-        env = {**os.environ, "WLR_BACKENDS": backend, "SWAYSOCK": sock}
+        env = {**os.environ, "WLR_BACKENDS": backend, "SWAYSOCK": sock, **sway_preload(os.environ)}
         with open(workdir / "sway.log", "ab") as log:  # child keeps its dup; parent does not need the handle
             log.write(f"[split] starting nested sway on the {backend} backend\n".encode())
             log.flush()
@@ -392,6 +417,7 @@ class Runner:
         self.pending: dict[int, str] = {}     # con id -> instance id, waiting for a matching title
         self.retries: dict[int, int] = {}
         self.sway: subprocess.Popen | None = None
+        self.sock: str | None = None
         self.conn: i3ipc.Connection | None = None
         self.settle_conn: i3ipc.Connection | None = None
         self.stop_settling = threading.Event()
@@ -579,7 +605,7 @@ class Runner:
         terminate_all([*self.procs.values(), *self.helpers])  # games first, then kbd2pad releases keyboards
         self.sinks.close()
         if self.sway:
-            terminate_all([self.sway])
+            stop_sway(self.sway, self.sock)  # after the games: a gamescope whose sway left first aborts
 
 
 def main(argv: list[str]) -> int:
