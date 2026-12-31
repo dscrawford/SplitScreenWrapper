@@ -1,0 +1,6 @@
+[
+  {"name": "DP-1", "active": true, "focused": false, "rect": {"x": 0, "y": 0, "width": 3840, "height": 2160}},
+  {"name": "DP-2", "active": true, "focused": false, "rect": {"x": 3840, "y": 0, "width": 3440, "height": 1440}},
+  {"name": "DP-3", "active": true, "focused": true, "rect": {"x": 7280, "y": 0, "width": 2560, "height": 1440}},
+  {"name": "HDMI-A-1", "active": false, "focused": false, "rect": {"x": 0, "y": 0, "width": 0, "height": 0}}
+]
