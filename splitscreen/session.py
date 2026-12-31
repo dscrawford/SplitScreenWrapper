@@ -391,14 +391,30 @@ def matches(con, slot: layout_mod.Rect) -> bool:
     return not is_fullscreen(con) and (r.x, r.y, r.width, r.height) == (slot.x, slot.y, slot.w, slot.h)
 
 
-def float_host_window(nested_pid: int, width: int | None, height: int | None) -> None:
-    """Best effort: if the host is sway, make our frame a floating window of the requested size."""
-    host_sock = os.environ.get("SWAYSOCK")
-    if not host_sock or not width or not height:
+def frame_command(width: int | None, height: int | None, output: str | None, fill: bool) -> str | None:
+    """Pure: the host sway command for our frame. On the output we were launched
+    from, and covering it when the frame follows the screen; a frame the config
+    sized floats at that size."""
+    parts = [f'move container to output "{output}"'] if output else []
+    if fill and output:
+        parts.append("fullscreen enable")
+    elif width and height:
+        parts += ["floating enable", "border none", f"resize set {width} px {height} px", "move position center"]
+    return ", ".join(parts) or None
+
+
+def float_host_window(nested_pid: int, width: int | None, height: int | None,
+                      output: str | None = None, fill: bool = False) -> None:
+    """Best effort: if the host is sway, put our frame where frame_command says."""
+    host_sock = screen.host_sway_socket(os.environ)
+    command = frame_command(width, height, output, fill)
+    if not host_sock or not command:
         return
     try:
         host = i3ipc.Connection(socket_path=host_sock)
-        host.command(f"[pid={nested_pid}] floating enable, border none, resize set {width} px {height} px, move position center")
+        for reply in host.command(f"[pid={nested_pid}] {command}"):
+            if not reply.success:
+                print(f"[split] host placement: {reply.error}", flush=True)
     except Exception as exc:  # host is not sway/i3, or refuses: purely cosmetic
         print(f"[split] host float skipped: {exc}", flush=True)
 
@@ -568,16 +584,19 @@ class Runner:
         # layouts are fractions, and a size written for one machine hangs off
         # the edge of another. See screen.py.
         width, height = self.session.width, self.session.height
-        if not (width and height):
-            found = screen.host_screen_size()
+        host = screen.host_output()
+        fill = not (width and height)
+        if fill:
+            found = (host.width, host.height) if host else screen.host_screen_size()
             if found:
                 width, height = found
-                print(f"[split] frame follows the screen: {width}x{height}", flush=True)
+                where = f" ({host.name})" if host else ""
+                print(f"[split] frame follows the screen: {width}x{height}{where}", flush=True)
         self.sway, self.conn, nested_env, self.sock = start_nested_sway(self.workdir, width, height)
         # From here on every failure must tear down sway, games and (keyboard-grabbing) helpers.
         try:
             print(f"[split] nested sway up: {nested_env}, socket {self.sock}", flush=True)
-            float_host_window(self.sway.pid, width, height)
+            float_host_window(self.sway.pid, width, height, host.name if host else None, fill)
             self.relayout()
             # Subscribed before anything is launched. `on()` sends the
             # subscription immediately and sway queues events from that moment,

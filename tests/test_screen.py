@@ -73,6 +73,7 @@ def test_the_session_takes_the_screen_when_the_config_names_no_frame(monkeypatch
     from splitscreen import session as session_mod
 
     monkeypatch.setattr(screen, "host_screen_size", lambda environ=None: (1280, 800))
+    monkeypatch.setattr(screen, "host_output", lambda environ=None: None)
     seen = {}
 
     def fake_start(workdir, width, height):
@@ -94,6 +95,7 @@ def test_a_frame_the_config_names_wins_over_the_screen(monkeypatch):
     from splitscreen import session as session_mod
 
     monkeypatch.setattr(screen, "host_screen_size", lambda environ=None: (1280, 800))
+    monkeypatch.setattr(screen, "host_output", lambda environ=None: None)
     seen = {}
 
     def fake_start(workdir, width, height):

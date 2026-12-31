@@ -1,0 +1,15 @@
+{"id": 1, "type": "root", "name": "root", "nodes": [
+  {"id": 2, "type": "output", "name": "__i3", "nodes": [
+    {"id": 3, "type": "workspace", "name": "__i3_scratch", "nodes": [], "floating_nodes": [
+      {"id": 4, "type": "floating_con", "pid": 7777, "app_id": "scratch", "nodes": []}]}]},
+  {"id": 10, "type": "output", "name": "DP-1", "nodes": [
+    {"id": 11, "type": "workspace", "name": "1", "nodes": [
+      {"id": 12, "type": "con", "pid": 3100, "app_id": "firefox", "nodes": []}], "floating_nodes": []}]},
+  {"id": 20, "type": "output", "name": "DP-2", "nodes": [
+    {"id": 21, "type": "workspace", "name": "2", "nodes": [
+      {"id": 22, "type": "con", "pid": 5000, "app_id": null, "name": "GamesOnTheGo", "fullscreen_mode": 1, "nodes": []}],
+     "floating_nodes": []}]},
+  {"id": 30, "type": "output", "name": "DP-3", "nodes": [
+    {"id": 31, "type": "workspace", "name": "3", "nodes": [
+      {"id": 32, "type": "con", "pid": 4000, "app_id": "steam", "nodes": []}], "floating_nodes": []}]}
+]}
